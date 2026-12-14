@@ -258,7 +258,7 @@
 
     <!-- Admin Configuration Panel -->
     <div id="adminPanel" class="admin-panel">
-      <h3>बॉट और लिंक सेटअप</h3>
+      <h3>बॉट और नया लिंक जनरेटर सेटअप</h3>
 
       <div class="form-group">
         <label>चैनल का नाम (Title)</label>
@@ -266,11 +266,12 @@
       </div>
 
       <div class="form-group">
-        <label>मोड चुनें (लिंक कैसे जनरेट हो)</label>
+        <label>मोड चुनें</label>
         <select id="cfgMode" onchange="updateModeFields()">
-          <option value="bot_start">1. Fast Telegram Bot Start Link (Imran_halal_bot)</option>
-          <option value="bot_api">2. Direct Telegram Bot API (ऑटो यूनिक चैनल लिंक)</option>
-          <option value="custom_webhook">3. Custom Tracking / Redirect URL</option>
+          <option value="auto_new_link">1. Auto New Link Generator (Bot API + @Imran_halal_bot फ़ॉलबैक)</option>
+          <option value="bot_start">2. Fast Bot Start Link (@Imran_halal_bot?start=uid_...)</option>
+          <option value="channel_invite">3. Fixed Channel Invite Link (https://t.me/+g_YiluUPVKxkMWM1)</option>
+          <option value="custom_webhook">4. Custom Tracking / Redirect URL</option>
         </select>
       </div>
 
@@ -279,14 +280,19 @@
         <input type="text" id="cfgBotUser" value="Imran_halal_bot" />
       </div>
 
-      <div class="form-group" id="grpBotToken" style="display:none;">
-        <label>Bot API Token (BotFather से मिला टोकन)</label>
+      <div class="form-group" id="grpBotToken">
+        <label>Bot API Token (नया इनवाइट लिंक बनाने के लिए)</label>
         <input type="text" id="cfgBotToken" placeholder="123456789:ABCdefGHIjklMNO..." />
       </div>
 
-      <div class="form-group" id="grpChatId" style="display:none;">
+      <div class="form-group" id="grpChatId">
         <label>Channel ID (जैसे -1001234567890)</label>
         <input type="text" id="cfgChatId" placeholder="-100xxxxxxxxxx" />
+      </div>
+
+      <div class="form-group" id="grpChannelInvite" style="display:none;">
+        <label>Fallback / Fixed Channel Invite Link</label>
+        <input type="text" id="cfgChannelInvite" value="https://t.me/+g_YiluUPVKxkMWM1" />
       </div>
 
       <div class="form-group" id="grpWebhook" style="display:none;">
@@ -299,33 +305,68 @@
   </div>
 
   <script>
+    const DEFAULT_CHANNEL_INVITE = "https://t.me/+g_YiluUPVKxkMWM1";
     const DEFAULT_BOT_USERNAME = "Imran_halal_bot";
 
     const DEFAULT_CONFIG = {
       title: "VIP ऑफिशियल चैनल",
-      mode: "bot_start", // 'bot_start' | 'bot_api' | 'custom_webhook'
+      mode: "auto_new_link", // 'auto_new_link' | 'bot_start' | 'channel_invite' | 'custom_webhook'
       botUsername: DEFAULT_BOT_USERNAME,
       botToken: "",
       chatId: "",
+      channelInviteLink: DEFAULT_CHANNEL_INVITE,
       webhookUrl: ""
     };
 
     function getConfig() {
       const saved = localStorage.getItem("tg_lp_config");
       const parsed = saved ? JSON.parse(saved) : {};
-      // यदि पहले पुराना बोट सेव था, तो नया डिफ़ॉल्ट बोट उपयोग करें
+      if (!parsed.channelInviteLink) {
+        parsed.channelInviteLink = DEFAULT_CHANNEL_INVITE;
+      }
       if (!parsed.botUsername || parsed.botUsername === "Imran_invvite_bot") {
         parsed.botUsername = DEFAULT_BOT_USERNAME;
       }
       return { ...DEFAULT_CONFIG, ...parsed };
     }
 
-    // हर कस्टमर के लिए यूनिक uid_ तुरंत जनरेट करें
+    // हर कस्टमर के लिए नया यूनिक uid_ जनरेट करें
     function generateUniqueUid() {
       const randPart = Math.floor(100000000 + Math.random() * 900000000);
       const seqPart = Math.floor(1000 + Math.random() * 9000);
       const fastTs = Date.now().toString(36).slice(-4);
       return `uid_${randPart}_${seqPart}_${fastTs}`;
+    }
+
+    // Telegram Bot API से कस्टमर के लिए नया यूनिक इनवाइट लिंक बनाएं
+    async function createFreshTelegramInviteLink(botToken, chatId, uid) {
+      const apiUrl = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/createChatInviteLink`;
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          name: uid,
+          member_limit: 1
+        })
+      });
+      const data = await res.json();
+      if (data.ok && data.result && data.result.invite_link) {
+        return data.result.invite_link;
+      }
+      throw new Error(data.description || "नया टेलीग्राम इनवाइट लिंक नहीं बन सका।");
+    }
+
+    function redirectToBotStart(botUser, uid, sourceParam) {
+      const cleanBot = (botUser || DEFAULT_BOT_USERNAME).replace(/^@+/, "");
+      const payload = `${uid}_${sourceParam}`;
+      const webLink = `https://t.me/${cleanBot}?start=${encodeURIComponent(payload)}`;
+      const appLink = `tg://resolve?domain=${encodeURIComponent(cleanBot)}&start=${encodeURIComponent(payload)}`;
+
+      window.location.href = appLink;
+      setTimeout(() => {
+        window.location.replace(webLink);
+      }, 250);
     }
 
     function initPage() {
@@ -337,6 +378,7 @@
       document.getElementById("cfgBotUser").value = cfg.botUsername;
       document.getElementById("cfgBotToken").value = cfg.botToken;
       document.getElementById("cfgChatId").value = cfg.chatId;
+      document.getElementById("cfgChannelInvite").value = cfg.channelInviteLink;
       document.getElementById("cfgWebhook").value = cfg.webhookUrl;
       updateModeFields();
 
@@ -352,20 +394,23 @@
 
     function updateModeFields() {
       const mode = document.getElementById("cfgMode").value;
-      document.getElementById("grpBotUser").style.display = mode === "bot_start" ? "block" : "none";
-      document.getElementById("grpBotToken").style.display = mode === "bot_api" ? "block" : "none";
-      document.getElementById("grpChatId").style.display = mode === "bot_api" ? "block" : "none";
+      document.getElementById("grpBotUser").style.display = (mode === "auto_new_link" || mode === "bot_start") ? "block" : "none";
+      document.getElementById("grpBotToken").style.display = mode === "auto_new_link" ? "block" : "none";
+      document.getElementById("grpChatId").style.display = mode === "auto_new_link" ? "block" : "none";
+      document.getElementById("grpChannelInvite").style.display = mode === "channel_invite" ? "block" : "none";
       document.getElementById("grpWebhook").style.display = mode === "custom_webhook" ? "block" : "none";
     }
 
     function saveConfig() {
       const cleanBot = (document.getElementById("cfgBotUser").value.trim() || DEFAULT_BOT_USERNAME).replace(/^@+/, "");
+      const cleanInvite = document.getElementById("cfgChannelInvite").value.trim() || DEFAULT_CHANNEL_INVITE;
       const newCfg = {
         title: document.getElementById("cfgTitle").value.trim() || DEFAULT_CONFIG.title,
         mode: document.getElementById("cfgMode").value,
         botUsername: cleanBot,
         botToken: document.getElementById("cfgBotToken").value.trim(),
         chatId: document.getElementById("cfgChatId").value.trim(),
+        channelInviteLink: cleanInvite,
         webhookUrl: document.getElementById("cfgWebhook").value.trim()
       };
       localStorage.setItem("tg_lp_config", JSON.stringify(newCfg));
@@ -399,51 +444,44 @@
       const urlParams = new URLSearchParams(window.location.search);
       const sourceParam = urlParams.get("utm_source") || urlParams.get("fbclid") || "ig";
 
-      setLoading(true, "लिंक तैयार है, खुल रहा है...");
-      setStatus(`यूनिक लिंक (${uid}) तैयार...`, "success");
+      try {
+        const clicks = JSON.parse(localStorage.getItem("tg_lp_clicks") || "[]");
+        clicks.push({ uid, source: sourceParam, time: new Date().toISOString() });
+        localStorage.setItem("tg_lp_clicks", JSON.stringify(clicks.slice(-200)));
+      } catch (_) {}
+
+      setLoading(true, "नया लिंक बन रहा है...");
+      setStatus(`यूनिक ID (${uid}) जनरेट किया गया...`, "success");
 
       try {
-        // 1. Direct Telegram Bot API मोड
-        if (cfg.mode === "bot_api" && cfg.botToken && cfg.chatId) {
-          const apiUrl = `https://api.telegram.org/bot${cfg.botToken}/createChatInviteLink`;
-          const res = await fetch(apiUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: cfg.chatId,
-              name: uid,
-              member_limit: 1
-            })
-          });
-          const data = await res.json();
-
-          if (data.ok && data.result && data.result.invite_link) {
-            window.location.replace(data.result.invite_link);
+        // 1. Auto New Link Generator मोड: Bot API से नया लिंक बनाएं, वरना @Imran_halal_bot स्टार्ट लिंक भेजें
+        if (cfg.mode === "auto_new_link") {
+          if (cfg.botToken && cfg.chatId) {
+            const freshInviteLink = await createFreshTelegramInviteLink(cfg.botToken, cfg.chatId, uid);
+            window.location.replace(freshInviteLink);
             return;
-          } else {
-            throw new Error(data.description || "Telegram API से नया लिंक नहीं बन पाया।");
           }
+          redirectToBotStart(cfg.botUsername, uid, sourceParam);
+          return;
         }
 
-        // 2. Custom Webhook मोड
+        // 2. Fixed Channel Invite Link मोड
+        if (cfg.mode === "channel_invite") {
+          const inviteUrl = (cfg.channelInviteLink || DEFAULT_CHANNEL_INVITE).trim();
+          window.location.replace(inviteUrl);
+          return;
+        }
+
+        // 3. Custom Webhook मोड
         if (cfg.mode === "custom_webhook" && cfg.webhookUrl) {
           const separator = cfg.webhookUrl.includes("?") ? "&" : "?";
-          const webhookTarget = `${cfg.webhookUrl}${separator}uid=${encodeURIComponent(uid)}&src=${encodeURIComponent(sourceParam)}&bot=${encodeURIComponent(cfg.botUsername || DEFAULT_BOT_USERNAME)}`;
+          const webhookTarget = `${cfg.webhookUrl}${separator}uid=${encodeURIComponent(uid)}&src=${encodeURIComponent(sourceParam)}&bot=${encodeURIComponent(cfg.botUsername || DEFAULT_BOT_USERNAME)}&invite=${encodeURIComponent(cfg.channelInviteLink || DEFAULT_CHANNEL_INVITE)}`;
           window.location.replace(webhookTarget);
           return;
         }
 
-        // 3. डिफ़ॉल्ट फ़ास्ट मोड: @Imran_halal_bot के स्टार्ट लिंक पर तुरंत भेजें
-        const botUser = (cfg.botUsername || DEFAULT_BOT_USERNAME).replace(/^@+/, "");
-        const payload = `${uid}_${sourceParam}`;
-        const webLink = `https://t.me/${botUser}?start=${encodeURIComponent(payload)}`;
-        const appLink = `tg://resolve?domain=${encodeURIComponent(botUser)}&start=${encodeURIComponent(payload)}`;
-
-        // मोबाइल/डेस्कटॉप पर तुरंत ऐप खोलने का प्रयास और फ़ॉलबैक
-        window.location.href = appLink;
-        setTimeout(() => {
-          window.location.replace(webLink);
-        }, 250);
+        // 4. Fast Bot Start मोड (@Imran_halal_bot)
+        redirectToBotStart(cfg.botUsername, uid, sourceParam);
 
       } catch (err) {
         setLoading(false);
